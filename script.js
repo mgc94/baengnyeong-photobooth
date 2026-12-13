@@ -138,16 +138,188 @@ guide.addEventListener('click', event => {
   }
 });
 
-// Store the interval choice for the future automatic capture sequence.
+
+ // 카운트다운 및 사진 4장 자동 촬영 (v4)
 const intervalButtons = document.querySelectorAll('[data-seconds]');
+const captureButton = document.querySelector('#capture-button');
+const slots = document.querySelectorAll('.capture-slots > div');
+const progress = document.querySelector('.sidebar-title span');
+
+state.photos = [];
+let shooting = false;
+let session = 0;
+
+const countdown = document.createElement('div');
+
+Object.assign(countdown.style, {
+  position: 'absolute',
+  inset: '0',
+  display: 'grid',
+  placeItems: 'center',
+  fontSize: '120px',
+  color: 'white',
+  fontWeight: 'bold',
+  zIndex: '10',
+  textShadow: '0 2px 15px black',
+  pointerEvents: 'none'
+});
+
+countdown.hidden = true;
+panel.appendChild(countdown);
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// 촬영 간격 선택
 intervalButtons.forEach(button => {
   button.addEventListener('click', () => {
+    if (shooting) return;
+
     state.seconds = Number(button.dataset.seconds);
-    intervalButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-    status.textContent = `촬영 간격을 ${state.seconds}초로 설정했습니다.`;
+
+    intervalButtons.forEach(item => {
+      item.setAttribute('aria-pressed', String(item === button));
+    });
+
+    status.textContent = `촬영 간격: ${state.seconds}초`;
   });
 });
-document.querySelector('#capture-button').addEventListener('click', () => {
-  status.textContent = cameraStream ? '카메라 연결 완료! 사진 4장 자동 촬영 기능은 다음 단계에서 추가됩니다.' : '먼저 카메라를 연결해 주세요.';
+
+// 사진 초기화
+function resetShots() {
+  state.photos = [];
+
+  slots.forEach((slot, i) => {
+    slot.textContent = String(i + 1).padStart(2, '0');
+  });
+
+  progress.textContent = '0 / 4';
+}
+
+// 촬영 종료
+function finishShooting() {
+  shooting = false;
+  countdown.hidden = true;
+  captureButton.disabled = false;
+  intervalButtons.forEach(button => button.disabled = false);
+
+  captureButton.textContent = state.photos.length === 4
+    ? '다시 촬영하기' : '촬영하기';
+}
+
+// 촬영 취소
+function cancelShooting() {
+  session++;
+  resetShots();
+  finishShooting();
+}
+
+window.addEventListener('hashchange', () => {
+  if (location.hash !== '#shoot') cancelShooting();
 });
+
+window.addEventListener('pagehide', cancelShooting);
+
+// 촬영 버튼
+captureButton.addEventListener('click', async () => {
+
+  if (shooting) return;
+
+  if (!cameraStream || video.readyState < 2 || !video.videoWidth) {
+    status.textContent = '카메라 연결을 먼저 확인해 주세요.';
+    return;
+  }
+
+  const current = ++session;
+  const cameraAtStart = cameraVersion;
+  const seconds = state.seconds;
+
+  resetShots();
+
+  shooting = true;
+  captureButton.disabled = true;
+  captureButton.textContent = '촬영 중...';
+  intervalButtons.forEach(button => button.disabled = true);
+
+  try {
+
+    // 총 4장 촬영
+    for (let i = 0; i < 4; i++) {
+
+      // 카운트다운
+      for (let sec = seconds; sec > 0; sec--) {
+
+        if (current !== session) return;
+
+        countdown.hidden = false;
+        countdown.textContent = sec;
+
+        status.textContent = `${i + 1}번째 사진 촬영 준비`;
+
+        await wait(1000);
+      }
+
+      if (current !== session) return;
+
+      if (cameraAtStart !== cameraVersion || !cameraStream || video.readyState < 2) {
+        throw new Error('카메라 연결이 끊어졌습니다.');
+      }
+
+      countdown.hidden = true;
+
+      // 사진 촬영
+      const canvas = document.createElement('canvas');
+
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+
+      const ctx = canvas.getContext('2d');
+
+      // 좌우 반전
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+
+      ctx.drawImage(video, 0, 0);
+
+      const photo = canvas.toDataURL('image/jpeg', 0.95);
+
+      state.photos.push(photo);
+
+      // 오른쪽에 촬영 사진 표시
+      const img = new Image();
+
+      img.src = photo;
+      img.alt = `${i + 1}번째 사진`;
+
+      Object.assign(slots[i].style, {
+        position: 'relative',
+        overflow: 'hidden'
+      });
+
+      Object.assign(img.style, {
+        position: 'absolute',
+        inset: '0',
+        width: '100%',
+        height: '100%',
+        objectFit: 'contain'
+      });
+
+      slots[i].replaceChildren(img);
+
+      progress.textContent = `${i + 1} / 4`;
+    }
+
+    status.textContent = '사진 4장 촬영 완료!';
+
+  } catch (error) {
+
+    status.textContent = error.message;
+
+  } finally {
+
+    if (current === session) finishShooting();
+
+  }
+});
+
 renderScreen();
+
